@@ -1,0 +1,258 @@
+--// Services
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local UIS = game:GetService("UserInputService")
+
+local LP = Players.LocalPlayer
+local ActivePlayers = {}
+local ListVisible = true
+local RefreshDebounce = false
+
+-- SETTINGS
+local MAX_GRAB_DISTANCE = 20
+local KeyDebounce = 0.1
+local LastKeypress = 0
+
+--------------------------------------------------
+-- AUTO EQUIP FUNCTION
+--------------------------------------------------
+local function autoEquip(toolName)
+	local events = RS:FindFirstChild("Events")
+	if events and events:FindFirstChild("EquipTool") then
+		events.EquipTool:FireServer(toolName)
+	end
+	task.wait(0.1)
+end
+
+--------------------------------------------------
+-- Player List UI
+--------------------------------------------------
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "PlayerListOnly"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = LP:WaitForChild("PlayerGui")
+
+local Frame = Instance.new("Frame")
+Frame.Size = UDim2.new(0,180,0,240)
+Frame.Position = UDim2.new(1,-200,0.25,0)
+Frame.BackgroundColor3 = Color3.fromRGB(30,80,200)
+Frame.BorderSizePixel = 0
+Frame.Parent = ScreenGui
+Instance.new("UICorner",Frame).CornerRadius = UDim.new(0,14)
+
+local Scroller = Instance.new("ScrollingFrame")
+Scroller.Parent = Frame
+Scroller.Size = UDim2.new(1,-10,1,-10)
+Scroller.Position = UDim2.new(0,5,0,5)
+Scroller.BackgroundTransparency = 1
+Scroller.BorderSizePixel = 0
+Scroller.ScrollBarThickness = 3
+
+local UIList = Instance.new("UIListLayout")
+UIList.Parent = Scroller
+UIList.Padding = UDim.new(0,6)
+
+Instance.new("UIPadding",Scroller).PaddingTop = UDim.new(0,6)
+
+--------------------------------------------------
+-- Refresh Player List
+--------------------------------------------------
+local function RefreshList()
+
+	if RefreshDebounce then return end
+	RefreshDebounce = true
+
+	task.delay(0.2,function()
+
+		for _,child in ipairs(Scroller:GetChildren()) do
+			if child:IsA("Frame") then
+				child:Destroy()
+			end
+		end
+
+		for _,plr in ipairs(Players:GetPlayers()) do
+			if plr ~= LP then
+
+				local item = Instance.new("Frame")
+				item.Size = UDim2.new(1,-10,0,32)
+				item.BackgroundColor3 = Color3.fromRGB(50,130,255)
+				item.BorderSizePixel = 0
+				item.Parent = Scroller
+				Instance.new("UICorner",item).CornerRadius = UDim.new(0,10)
+
+				local label = Instance.new("TextLabel")
+				label.Size = UDim2.new(1,-10,1,0)
+				label.Position = UDim2.new(0,10,0,0)
+				label.BackgroundTransparency = 1
+				label.Text = "• "..plr.DisplayName
+				label.TextColor3 = ActivePlayers[plr] and Color3.fromRGB(0,255,150) or Color3.fromRGB(255,255,255)
+				label.Font = Enum.Font.GothamMedium
+				label.TextSize = 15
+				label.TextXAlignment = Enum.TextXAlignment.Left
+				label.Parent = item
+
+				local button = Instance.new("TextButton")
+				button.BackgroundTransparency = 1
+				button.Size = UDim2.new(1,0,1,0)
+				button.Text = ""
+				button.Parent = item
+
+				button.MouseButton1Click:Connect(function()
+
+					if ActivePlayers[plr] then
+						ActivePlayers[plr] = nil
+						label.TextColor3 = Color3.fromRGB(255,255,255)
+					else
+						ActivePlayers[plr] = true
+						label.TextColor3 = Color3.fromRGB(0,255,150)
+					end
+
+				end)
+
+			end
+		end
+
+		Scroller.CanvasSize = UDim2.new(0,0,0,UIList.AbsoluteContentSize.Y + 20)
+
+		RefreshDebounce = false
+
+	end)
+end
+
+Players.PlayerAdded:Connect(RefreshList)
+
+Players.PlayerRemoving:Connect(function(plr)
+	ActivePlayers[plr] = nil
+	RefreshList()
+end)
+
+RefreshList()
+
+--------------------------------------------------
+-- Get Nearest Active Player
+--------------------------------------------------
+local function getNearestPlayer()
+
+	local char = LP.Character
+	if not char then return nil end
+
+	local root = char:FindFirstChild("HumanoidRootPart")
+	if not root then return nil end
+
+	local nearest
+	local minDist = MAX_GRAB_DISTANCE
+
+	for plr in pairs(ActivePlayers) do
+
+		local c = plr.Character
+		if c then
+
+			local plrRoot = c:FindFirstChild("HumanoidRootPart")
+
+			if plrRoot then
+
+				local dist = (plrRoot.Position - root.Position).Magnitude
+
+				if dist < minDist then
+					minDist = dist
+					nearest = plr
+				end
+
+			end
+
+		end
+	end
+
+	return nearest
+
+end
+
+--------------------------------------------------
+-- Tool Fire
+--------------------------------------------------
+local function fireTool(toolName)
+
+	local target = getNearestPlayer()
+	if not target then return end
+
+	local char = target.Character
+	local myChar = LP.Character
+	if not char or not myChar then return end
+
+	local part = char:FindFirstChild("HumanoidRootPart")
+	local myRoot = myChar:FindFirstChild("HumanoidRootPart")
+	if not part or not myRoot then return end
+
+	local dist = (part.Position - myRoot.Position).Magnitude
+	if dist > MAX_GRAB_DISTANCE then return end
+
+	local look = CFrame.new(myRoot.Position, part.Position)
+
+	local events = RS:FindFirstChild("Events")
+
+	if events and events:FindFirstChild("Grab") then
+		events.Grab:FireServer(part, toolName, part.Position, look)
+	end
+
+end
+
+--------------------------------------------------
+-- Keybinds
+--------------------------------------------------
+UIS.InputBegan:Connect(function(input,gp)
+
+	if gp then return end
+
+	local currentTime = tick()
+	if currentTime - LastKeypress < KeyDebounce then return end
+	LastKeypress = currentTime
+
+	-- Single Grab
+	if input.KeyCode == Enum.KeyCode.One then
+		autoEquip("Grab")
+		fireTool("Grab")
+	end
+
+	-- 3x Grab
+	if input.KeyCode == Enum.KeyCode.Two then
+		autoEquip("Grab")
+		for i = 1,3 do
+			fireTool("Grab")
+			task.wait(0.05)
+		end
+	end
+
+	-- Taser
+	if input.KeyCode == Enum.KeyCode.R then
+		autoEquip("Taser")
+		fireTool("Taser")
+	end
+
+	-- Rope / Drag
+	if input.KeyCode == Enum.KeyCode.T then
+		autoEquip("Grab")
+		for i = 1,3 do
+			fireTool("Drag")
+			task.wait(0.05)
+		end
+	end
+
+	-- Fishing Rod
+	if input.KeyCode == Enum.KeyCode.M then
+		autoEquip("Fishing Rod")
+		fireTool("Fishing Rod")
+	end
+
+	-- Mind Control
+	if input.KeyCode == Enum.KeyCode.X then
+		autoEquip("Mind Control")
+		fireTool("Mind Control")
+	end
+
+	-- Toggle Player List
+	if input.KeyCode == Enum.KeyCode.P then
+		ListVisible = not ListVisible
+		ScreenGui.Enabled = ListVisible
+	end
+
+end)
